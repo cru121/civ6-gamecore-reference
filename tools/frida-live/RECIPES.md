@@ -52,3 +52,29 @@ Then `live_daemon.py --symbols out.json`. Names may be ambiguous (overloads): `N
 ## Find the Lua VM's API
 `Process.findModuleByName('HavokScript_FinalRelease.dll').enumerateExports()` has ~700 exports with C++-mangled names (`?hksi_lua_pcall@@...`, `?hksi_hksL_loadstring@@...`). `lua_bridge.js` resolves
 them by prefix.
+
+## Run read-only Lua in a UI state from its own thread (`uirun`)
+```
+civ.py luapcalls 2500                      # the top lua_State by pcall count is the busy UI state
+civ.py "uirun 0xSTATE path\to\dump.lua"    # waits up to 4 s for that state's next pcall, runs the file there
+civ.py "uirun result"
+```
+One slot: never run two at once. Works at the "Continue Game" screen (README, "When to attach"). Typical dumps: players, cities and units, plots around a tile, notification lists. Lua gotchas: a method name without call parentheses (`c:Method and x`) is a syntax error; check a script with `loadstring`'s *pair* `(f, err)` and test `f`, because `loadstring(...)` itself returns a truthy value on failure.
+
+## Arm a crash investigation before the game runs
+1. Load the save, stop at the "Continue Game" screen, start `live_daemon.py`.
+2. `civ.py crash` (status; `crash watch NAMEPART` to record recent calls), optional read-only `uirun` dumps of the state you suspect.
+3. Click Continue, reproduce, read `crashes/*.txt`; bisect UI-side triggers with `uirun` (camera, view mode) and compare data with a similar object that does not crash.
+
+## Guard: skip a call that is known to hang or crash
+```js
+const target = addr(0xRVA_OF_FUNCTION_START), orig = new NativeFunction(target, 'uint64', T);   // T as in the stub recipe
+Interceptor.replace(target, new NativeCallback(function (a0,a1,a2,a3,a4,a5,a6,a7) {
+  if (isBadCase(a0,a1,a2,a3)) return 0xFFFFFFFF;           // the failure value the caller already understands
+  return orig(a0,a1,a2,a3,a4,a5,a6,a7);
+}, 'uint64', T));
+```
+Only after the cause is understood, only on a function start, and with the failure value the callers handle (check their code). Keep the callback referenced.
+
+## Read the Lua caller of a stuck thread
+Suspend nothing; read the thread's stack with `Thread`/`Process` APIs, scan for pointers whose first dword equals the live `lua_State` tag, and run `getstack`/`getinfo` through `lua_bridge`'s exports on a state you verified is alive. See LESSONS.md section 10.
