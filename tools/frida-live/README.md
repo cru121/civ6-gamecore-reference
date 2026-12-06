@@ -1,8 +1,20 @@
 # civ6-frida-live: a live command and code channel into a running Civilization VI
 
+**Crash or hang in Civ VI? Give [CRASH_GUIDE.md](CRASH_GUIDE.md) to your AI assistant: it installs, attaches, and collects the report for you.** (Current Steam build 26595377 is the default.)
+
 Attach Frida to Civ VI **once**, then send commands or JavaScript from any shell (or from your Claude) and read the result, without typing into a REPL and
 without restarting the game when you add code. Built while reverse engineering `GameCore*.dll`, so it is aimed at people who already have (or are building)
 a Ghidra project of the game's DLL.
+
+Reverse engineering the DLL is only one use. The same channel is a general **inspection and repair tool for a running (or dying) game**:
+
+* **Inspect a live game:** read game state from Lua in a UI state (`luapcalls`, `uirun`) or from native memory, without writing a mod or restarting.
+* **Inspect crashes:** the crash reporter names the faulting function, registers, backtrace, and recent calls; combine it with Lua dumps and camera/UI probes to bisect what triggers a crash.
+* **Inspect hangs:** find the stuck thread, read the Lua caller and arguments from its stack, and see which engine wait it sits in.
+* **Unhang a game:** unwind the stuck native call so it returns failure into the Lua wrapper (details in LESSONS.md section 10); it worked on a real hang.
+* **Prevent crashes and hangs:** once the cause is known, a hook that skips or vetoes the offending call (RECIPES.md "guard").
+
+Observe read-only first, change state second, change code (hooks, patches) only after the cause is understood.
 
 What you get:
 
@@ -18,11 +30,11 @@ It contains no game code, no addresses of any build and no symbol data. You brin
 ## Requirements
 * Windows, Civilization VI (we used the Steam build with the Gathering Storm / XP2 `GameCore_XP2_FinalRelease.dll`), single-player.
 * Python 3.10+ and `pip install frida frida-tools` (tested with Frida 17.19), Node.js only for `node --check agent.js` (optional).
-* A symbol table or at least a few RVAs of your own (below).
+* A symbol table (shipped for the current build 26595377) or at least a few RVAs of your own (below).
 
 ## Quick start
 ```
-python live_daemon.py --tick 0xTICKRVA            # Civ VI running AND a game loaded (never attach while the game is starting up!)
+python live_daemon.py --tick 0xTICKRVA            # Civ VI running AND a game fully loaded (in game, or at the "Continue Game" screen; never while it is still loading, see "When to attach")
 python civ.py status
 python civ.py "1+1"                               # any non-command line is JavaScript evaluated in the game
 python civ.py -n "Process.enumerateModules().length"
@@ -55,12 +67,21 @@ defcmd('peekplayer', 'peekplayer RVA ID: call an accessor and dump 64 bytes', fu
 }, { game: true });          // game:true = run on the game thread
 ```
 
+## When to attach (timing and limits)
+| Moment | Works | Does not work |
+|---|---|---|
+| **In game** (after Continue) | everything: game-thread jobs (`-g`), ticks, gameplay Lua states, all hooks | loading another game from the menu afterwards can leave hooks dead (LESSONS.md section 3) |
+| **At the "Continue Game" screen** (save fully loaded, waiting for the click; verified) | native hooks and the crash reporter (live as soon as the game starts), UI Lua states (`luapcalls`), read-only Lua in them with `uirun`, camera/view calls from the UI state | the game thread is **not ticking**: no tick, `-g` jobs and tick-based calibration do not run; no gameplay Lua state exists, so gameplay-side changes wait until after Continue; a UI-thread command request is accepted but ignored |
+| Starting up, main menu, loading screen | nothing: the module is not initialised, attaching crashes the game | everything |
+
+The Continue screen is the quietest moment for a crash investigation: nothing is running yet, so install the crash reporter and read-only probes, then click Continue and watch.
+
 ## Setting it up for your game build
 The tool is generic; two things are build-specific and you must supply them:
 
 1. **Symbols (optional but very convenient).** `--symbols FILE` takes JSON `{"Qualified::Name": [rva, ...]}` (RVAs in the loaded DLL). `ghidra/ExportSymbols.java` writes
    that file from a Ghidra project. The game's symbol-carrying depot (Steam depot 947510) is documented in the Community Extension wiki; mapping its names to the current build
-   is a byte-pattern matching job (mask relative operands, match old->new, propagate through the call graph). For Steam builds 15038592 and 15296837 (identical GameCore DLL) that map is in this repository (`data/old_to_new_offsets.tsv`, see `data/README.md`) and `builds/15038592/run.bat` wires it up; for any other build you have to make your own.
+   is a byte-pattern matching job (mask relative operands, match old->new, propagate through the call graph). For the **current Steam build 26595377** the map is `data/old_to_new_offsets_26595377.tsv` and `builds/26595377/run.bat` wires it up (default). For the older builds 15038592, 15296837, and 26407122 use `data/old_to_new_offsets.tsv` and `builds/15038592/run.bat`; for any other build you have to make your own. Addresses are only valid for the build they were made for: check `python civ.py crash` after starting.
 2. **A tick hook** (a function called regularly on the game thread, also while the game is idle) so `-g` works: `--tick RVA`. We found ours with the `probe` command:
    `probe NAMEPART 2500` hooks up to 40 mapped functions matching the text and reports call counts per thread; or `probe 0xA,0xB,0xC` for explicit RVAs. A function that is called
    ~60 times a second on one thread even when you do nothing is a good tick. Functions that only run when the game has work (accessors like "get player") are NOT: they stay silent while idle
@@ -71,6 +92,7 @@ Everything else works with raw RVAs.
 ## The Lua bridge (cmds/lua_bridge.js)
 Civ VI's Lua VM is `HavokScript_FinalRelease.dll`, which exports a full API (C++-mangled names). `cmds/lua_bridge.js` calls `hksL_loadstring` / `lua_pcall` / `lua_tolstring`
 directly, so you can run Lua inside the game and read the results: `luastates`, `luaon ADDR`, `state.runLua(L, code)`, `runlua.py file.lua`.
+`cmds/uirun.js` (`uirun 0xSTATE file.lua`, then `uirun result`) runs a Lua file inside a UI state **on the thread that owns it**, by executing it from inside that state's next `lua_pcall` entry. Pick the state with `luapcalls 2500` (the top entry is the busy UI state). It has one slot and is one-shot: never run two `uirun` calls at once. It was verified for read-only dumps and for `UI.SetWorldRenderView` / `UI.LookAtPlot`.
 **Read LESSONS.md section 5 before using it**: running Lua in a state that is not alive crashes the game later (heap corruption), most gameplay Lua states are short-lived coroutines, and a
 method called with too few arguments can fault natively. `luatests/crawl.lua` shows a safe read-only way to list every method of every Lua object by reflection
 (`getmetatable(obj).__index`).
@@ -80,7 +102,7 @@ method called with too few arguments can fault natively. `luatests/crawl.lua` sh
 live_daemon.py   attaches, loads agent.js, loads and watches cmds/*.js, serves civ.py on 127.0.0.1 (token in .token)
 agent.js         core, loaded once into the game (never unloaded)
 civ.py           client                      runlua.py   run a Lua file in the chosen UI Lua state
-cmds/            basics.js (example), probe.js (tick finder), lua_bridge.js, crash.js (crash reporter)
+cmds/            basics.js (example), probe.js (tick finder), lua_bridge.js, uirun.js (Lua in a UI state, own thread), crash.js (crash reporter)
 luatests/        crawl.lua + notes           ghidra/ExportSymbols.java
 LESSONS.md       every crash/hang and what causes it       RECIPES.md   copy-paste Frida recipes       CLAUDE.md   for your AI assistant
 ```

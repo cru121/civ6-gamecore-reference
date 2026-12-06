@@ -1,4 +1,4 @@
-# Build 15038592
+# Build 15038592 (older builds 15038592, 15296837, 26407122; the current build is 26595377, see ../26595377)
 
 Ready-made settings for the Steam build that `data/old_to_new_offsets.tsv` was made for (`GameCore_XP2_FinalRelease.dll`).
 

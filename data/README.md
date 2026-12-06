@@ -35,10 +35,10 @@ The matching scripts are not part of this repository, so the category descriptio
 * **unique / unique-reordered / resolved**: very likely right. **callgraph-*** : inferred, checked against already mapped neighbours, still an inference. datashift / fuzzy: look at them before relying on them.
 * Names come from debug symbols that shipped with an older build (the method described in the Community Extension contributor's guide). Where the current build changed a function, the
   name still describes the old function; `findings/topics/build-differences.md` lists what is known to differ.
-* The map is only valid for build 15038592. After a game update the new addresses move and the file has to be rebuilt.
+* This file is only valid for builds 15038592, 15296837, and 26407122. For the current build 26595377 use `old_to_new_offsets_26595377.tsv` (section below); after the next game update the addresses move and the maps have to be rebuilt.
 
 ### Using it
-`python tools/tsv_to_symbols.py` turns it into `symbols.json` (`{"Qualified::Name": [rva, ...]}`), which `tools/frida-live` reads. That script keeps only rows with a single address from the
+`python tools/tsv_to_symbols.py [TSV] [OUT.json]` (pass the 26595377 file for the current build) turns it into `symbols.json` (`{"Qualified::Name": [rva, ...]}`), which `tools/frida-live` reads. That script keeps only rows with a single address from the
 trustworthy categories (about 31,000 names) and leaves out the ambiguous ones. For a quick lookup: `grep -P "\tGameCore::Player::Culture::" data/old_to_new_offsets.tsv`.
 
 ### Licence and provenance

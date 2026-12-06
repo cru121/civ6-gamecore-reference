@@ -16,7 +16,10 @@ made end-of-turn painfully slow: keep such recordings opt-in and short.
 
 ## 3. Attach timing
 Attaching while the game is still starting: the module is mapped but not initialised, `Interceptor.attach` throws "no instruction could be decoded", the daemon dies, the game crashes (rule 1).
-The agent now checks `Instruction.parse` at the hook targets and does nothing until they decode. Still: **only attach when a game is loaded.**
+The agent now checks `Instruction.parse` at the hook targets and does nothing until they decode. Still: **only attach when a game is fully loaded.** Two moments are safe:
+* **In game.** Everything works.
+* **At the "Continue Game" screen** (save loaded, waiting for the click; verified). Hooks, the crash reporter, UI Lua states (`luapcalls`) and read-only Lua via `uirun` work, so you can arm a crash investigation before the game runs. Limits: the game thread is not ticking yet (no tick, `-g` jobs and tick calibration do nothing), no gameplay Lua state exists until after Continue, and a UI-thread command request is accepted but ignored.
+After attaching, leaving to the menu and loading another game can leave every hook dead (same module base, tick count frozen); close the game, start it, load, then attach. If the game crashes or closes, the daemon ends: restart it for the next launch.
 
 ## 4. Threads and the idle game
 * The game logic thread is event driven: a function such as "get player by id" is only called while the game has work. If your tick hook is one of those, `-g` jobs wait until you click.
@@ -50,3 +53,18 @@ Also: the module with `CE` in its name is a proxy; its base address and RVAs dif
 * Faults that happen inside Frida's own protected calls (`NativeFunction`, `try { ptr.readU8() }`) are caught by Frida first and never reach the handler. A fast-fail such as heap corruption (`0xc0000374`, `__fastfail`) may kill the process before any handler runs: for those turn on Windows LocalDumps (see README) and look the addresses up with `crash sym`.
 * `DebugSymbol.fromAddress` in modules without symbols (the game exe) only returns the nearest *export*, which can be far from the real function: the report labels it that way. Without a symbol table (`--symbols`) the report still gives module+RVA for every frame.
 * The handler also sees first-chance exceptions that the game handles itself. Repeats of the same fault are only counted; a maximum of 40 report files per session.
+
+## 9. Dead ends in crash investigation
+* **A hook on a raw exe address that is not a clean function start** broke the game at once (illegal instruction two bytes later). Hook exports or addresses you know are function starts.
+* **Running Lua or `NativeFunction` calls inside the exception handler** crashed `frida-agent.dll` ("script has been destroyed") and cost the crash report. Capture raw values (registers, stack words) in the handler and walk Lua afterwards. Hooks that fire later, outside the handler, are fine.
+* A UI-thread `RequestCommand` (for example deleting a unit) was accepted but ignored; do not rely on UI-side changes to gameplay state.
+* `DebugSymbol` labels in the exe are the nearest *export*, not the function; treat them as hints.
+* **UI-side crash bisection that worked:** with `uirun`, set the world view and move the camera to a suspect plot (`UI.SetWorldRenderView`, `UI.LookAtPlot`) and see whether the game dies, then compare the plot's data with a neighbour that is fine. Switching to the strategy (2D) view avoided one text/bar-control crash entirely, which localized it to 3D drawing. One such case stayed unsolved: the fault was a 1 KB copy from a garbage source on the UI thread, reached through the engine's Lua text binding.
+* Mods: a save forces its own required mods to load in addition to the mod manager's list; removing a gameplay mod's data from a save can crash the load (null object in a cache fill).
+
+## 10. Hangs and unhanging
+* A hang can be a thread spinning in an engine wait (`JobManager::Wait`) called from Lua. Find it by reading the stuck thread's stack: scan for qwords whose first dword is the live `lua_State` type tag, then use `getstack`/`getinfo` through the Lua API to read the Lua caller and its arguments.
+* The real case: a mod's scripted AI operation start hit an engine retry path (try to start the operation, and if that fails evaluate new operations and wait for the AI jobs, then retry). The synchronous wait from a Lua handler never saw the jobs run (pending counter 11 to 15, queue empty, workers idle), because they only complete when the blocked thread returns to normal AI processing.
+* **What recovered it:** unwinding the stuck **native call** (SetThreadContext on the suspended thread: restore the callee-saved registers from the frame, return failure into the Lua wrapper) so the Lua call fails instead of hanging. The game kept running. A guard that skips that one known-bad call in advance (`Interceptor.replace` returning failure) also worked and is the prevention version.
+* **What did not:** poking the wait loop's exit condition, or unwinding only the wait function, made the code after it read job results that never existed and the game crashed about a second later. Resetting the pending counter to 0 was a mistake: the outstanding tasks were real and later decremented it below zero (huge unsigned), which hung the next wait; writing 0 again while the thread sat in the wait loop released it. Rule: never reset a positive counter, only repair an underflow. A damaged scheduler list can still crash the turn afterwards, so treat an unhung game as disposable and save.
+* These tools need build-specific addresses (the wait loop, the native function, the scheduler frame layout) and are therefore not in this bundle; the technique is what is documented here.
