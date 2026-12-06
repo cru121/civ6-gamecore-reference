@@ -1,7 +1,7 @@
 # Bulk checks the live Frida channel could do (written 2026-10-03)
 
 Systemic gaps in the reference that one scripted pass in a running game could close, roughly ordered by value for effort.
-Tooling: `frida/live` (daemon + `runlua.py`), Lua test scripts in `frida/live/luatests/`. Safety rules first: only run Lua in a long-lived UI state
+Tooling: `tools/frida-live` (daemon + `runlua.py`), Lua test scripts in `tools/frida-live/luatests/`. Safety rules first: only run Lua in a long-lived UI state
 (`civ.py luastates` -> busiest -> `luaon`), never call a method with an argument list that is not known, never run in states known only from an old recording.
 
 | # | Gap in the reference | Test | Size | Needs |

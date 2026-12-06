@@ -1,8 +1,8 @@
 # Runtime validation of the Lua API reference (live game, 2026-10-03)
 
-Method: Frida live channel (`frida/live`) runs Lua inside a long-lived UI `lua_State` of the installed build (15038592) on the game thread.
-Scripts: `frida/live/luatests/crawl.lua` (object graph + method names by reflection: `getmetatable(obj).__index`), `calltest.py` (calls zero-parameter getters, compares
-the returned Lua types/counts with `docs_proto/data/lua_methods.json`). Raw results: `frida/live/luatests/crawl_out.txt`, `calltest_results.tsv`.
+Method: Frida live channel (`tools/frida-live`) runs Lua inside a long-lived UI `lua_State` of the installed build (15038592) on the game thread.
+Scripts: `tools/frida-live/luatests/crawl.lua` (object graph + method names by reflection: `getmetatable(obj).__index`), `calltest.py` (calls zero-parameter getters, compares
+the returned Lua types/counts with `docs_proto/data/lua_methods.json`). Raw results: `tools/frida-live/luatests/crawl_out.txt`, `calltest_results.tsv`.
 
 ## Facts (Verified in the running game)
 * Lua objects are tables whose metatable `__index` holds the method functions, so a mod can list the real API of any object at runtime:
